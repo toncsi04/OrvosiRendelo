@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="BlazorApp/BlazorApp.csproj" />
+  <Project Path="Contracts/Contracts.csproj" />
+  <Project Path="Tests/Tests.csproj" />
+  <Project Path="WebApplication1/OrvosApi.csproj" />
+</Solution>
