@@ -1,0 +1,444 @@
+﻿@page "/vizsgalatok"
+@inject OrvosApiClient Api
+@inject IJSRuntime JS
+
+<PageTitle>Vizsgálatok kezelése</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h1 class="mb-0">Vizsgálatok nyilvántartása</h1>
+        <small class="text-muted">
+            Aktív (nem kivizsgált) vizsgálatok száma a rendszerben: <strong>@_aktivVizsgalatokSzama db</strong>
+        </small>
+    </div>
+    <button class="btn btn-outline-secondary btn-sm" @onclick="LoadAllAsync" disabled="@_isBusy">
+        Lista frissítése
+    </button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_successMessage))
+{
+    <div class="alert alert-success" role="status">@_successMessage</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@_errorMessage</div>
+}
+
+<div class="row g-4">
+    <!-- BAL OLDAL: Új vizsgálat felvétele VAGY meglévő frissítése -->
+    <div class="col-lg-5">
+        <div class="card shadow-sm">
+            <div class="card-header fw-bold">
+                @(_editingVizsgalat is null
+                    ? "Új vizsgálat felvétele"
+                    : $"Vizsgálat módosítása ({GetBetegNev(_editingVizsgalat.BetegTajSzam)})")
+            </div>
+            <div class="card-body">
+                @if (_editingVizsgalat is null)
+                {
+                    <!-- ÚJ VIZSGÁLAT ŰRLAP -->
+                    <EditForm Model="_createModel" OnValidSubmit="CreateVizsgalatAsync">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label">Beteg kiválasztása *</label>
+                            <InputSelect class="form-select" @bind-Value="_createModel.BetegTajSzam">
+                                <option value="">-- Válassz regisztrált beteget --</option>
+                                @if (_betegek is not null)
+                                {
+                                    @foreach (var b in _betegek)
+                                    {
+                                        <option value="@b.TajSzam">@b.Nev (@b.TajSzam)</option>
+                                    }
+                                }
+                            </InputSelect>
+                            <ValidationMessage For="@(() => _createModel.BetegTajSzam)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Vizsgálat kategóriája *</label>
+                            <InputSelect class="form-select" @bind-Value="_createModel.Kategoria">
+                                @foreach (var kat in Enum.GetValues<VizsgalatKategoria>())
+                                {
+                                    <option value="@kat">@FormatKategoria(kat)</option>
+                                }
+                            </InputSelect>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Állapot súlyossága *</label>
+                            <InputSelect class="form-select" @bind-Value="_createModel.Sulyossag">
+                                @foreach (var sul in Enum.GetValues<Sulyossag>())
+                                {
+                                    <option value="@sul">@FormatSulyossag(sul)</option>
+                                }
+                            </InputSelect>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Zárójelentés (opcionális ebben az állapotban)</label>
+                            <InputTextArea class="form-control" rows="2" @bind-Value="_createModel.Zarojelentes" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Felírt gyógyszerek (opcionális)</label>
+                            <InputText class="form-control" @bind-Value="_createModel.FelirtGyogyszerek" />
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-100" disabled="@_isBusy">
+                            Vizsgálat rögzítése
+                        </button>
+                    </EditForm>
+                }
+                else
+                {
+                    <!-- VIZSGÁLAT SZERKESZTÉSE / STÁTUSZ LÉPTETÉSE -->
+                    <EditForm Model="_editModel" OnValidSubmit="UpdateVizsgalatAsync">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label">Vizsgálat kategóriája *</label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.Kategoria">
+                                @foreach (var kat in Enum.GetValues<VizsgalatKategoria>())
+                                {
+                                    <option value="@kat">@FormatKategoria(kat)</option>
+                                }
+                            </InputSelect>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Állapot súlyossága *</label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.Sulyossag">
+                                @foreach (var sul in Enum.GetValues<Sulyossag>())
+                                {
+                                    <option value="@sul">@FormatSulyossag(sul)</option>
+                                }
+                            </InputSelect>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Vizsgálat státusza (csak előre léptethető) *</label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.Statusz">
+                                @foreach (var st in Enum.GetValues<VizsgalatStatusz>())
+                                {
+                                    <option value="@st" disabled="@(st < _editingVizsgalat.Statusz)">
+                                        @FormatStatusz(st)
+                                    </option>
+                                }
+                            </InputSelect>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">
+                                Zárójelentés @(_editModel.Statusz == VizsgalatStatusz.Kivizsgalt ? "(KÖTELEZŐ!)" : "(opcionális)")
+                            </label>
+                            <InputTextArea class="form-control" rows="3" @bind-Value="_editModel.Zarojelentes" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Felírt gyógyszerek</label>
+                            <InputText class="form-control" @bind-Value="_editModel.FelirtGyogyszerek" />
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-success flex-grow-1" disabled="@_isBusy">
+                                Frissítés mentése
+                            </button>
+                            <button type="button" class="btn btn-secondary" @onclick="CancelEdit" disabled="@_isBusy">
+                                Mégse
+                            </button>
+                        </div>
+                    </EditForm>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- JOBB OLDAL: Vizsgálatok listája + szűrés + becsült várakozási idő -->
+    <div class="col-lg-7">
+        <div class="card shadow-sm">
+            <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                <span class="fw-bold">Vizsgálatok (@FilteredVizsgalatok.Count() db)</span>
+                <div class="d-flex gap-2">
+                    <select class="form-select form-select-sm" @bind="_statusFilter">
+                        <option value="">Minden státusz</option>
+                        @foreach (var st in Enum.GetValues<VizsgalatStatusz>())
+                        {
+                            <option value="@st">@FormatStatusz(st)</option>
+                        }
+                    </select>
+                    <input type="search"
+                           class="form-control form-control-sm"
+                           placeholder="TAJ vagy beteg neve..."
+                           @bind="_searchTerm"
+                           @bind:event="oninput" />
+                </div>
+            </div>
+            <div class="card-body p-0">
+                @if (_vizsgalatok is null)
+                {
+                    <p class="p-3 text-muted mb-0">Vizsgálatok betöltése...</p>
+                }
+                else if (!FilteredVizsgalatok.Any())
+                {
+                    <p class="p-3 text-muted mb-0">Nincs a szűrésnek megfelelő vizsgálat.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Beteg</th>
+                                    <th>Típus / Súlyosság</th>
+                                    <th>Státusz</th>
+                                    <th>Becsült várakozás</th>
+                                    <th class="text-end">Műveletek</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var v in FilteredVizsgalatok)
+                                {
+                                    <tr @key="v.Id">
+                                        <td>
+                                            <div class="fw-semibold">@GetBetegNev(v.BetegTajSzam)</div>
+                                            <small class="text-muted">@v.BetegTajSzam</small>
+                                        </td>
+                                        <td>
+                                            <div>@FormatKategoria(v.Kategoria)</div>
+                                            <span class="badge @GetSulyossagBadge(v.Sulyossag)">
+                                                @FormatSulyossag(v.Sulyossag)
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <span class="badge @GetStatuszBadge(v.Statusz)">
+                                                @FormatStatusz(v.Statusz)
+                                            </span>
+                                            @if (!string.IsNullOrWhiteSpace(v.Zarojelentes))
+                                            {
+                                                <div class="small text-muted mt-1" title="@v.Zarojelentes">
+                                                    Zárójelentés rögzítve
+                                                </div>
+                                            }
+                                        </td>
+                                        <td class="text-nowrap">
+                                            @if (v.Statusz == VizsgalatStatusz.Kivizsgalt)
+                                            {
+                                                <span class="text-muted">Lezárva (0 perc)</span>
+                                            }
+                                            else
+                                            {
+                                                <strong class="text-primary">
+                                                    @v.BecsultVarakozasiIdoPerc.ToString("0.##") perc
+                                                </strong>
+                                            }
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <button class="btn btn-outline-primary btn-sm me-1"
+                                                    @onclick="() => StartEdit(v)"
+                                                    disabled="@_isBusy">
+                                                Szerkesztés
+                                            </button>
+                                            <button class="btn btn-outline-danger btn-sm"
+                                                    @onclick="() => DeleteVizsgalatAsync(v)"
+                                                    disabled="@_isBusy">
+                                                Törlés
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<VizsgalatDto>? _vizsgalatok;
+    private List<BetegDto>? _betegek;
+
+    private CreateVizsgalatRequestDto _createModel = new();
+    private UpdateVizsgalatRequestDto _editModel = new();
+    private VizsgalatDto? _editingVizsgalat;
+
+    private string _searchTerm = string.Empty;
+    private string _statusFilter = string.Empty;
+    private bool _isBusy;
+    private string? _errorMessage;
+    private string? _successMessage;
+
+    private int _aktivVizsgalatokSzama =>
+        _vizsgalatok?.Count(v => v.Statusz != VizsgalatStatusz.Kivizsgalt) ?? 0;
+
+    private IEnumerable<VizsgalatDto> FilteredVizsgalatok =>
+        (_vizsgalatok ?? [])
+            .Where(v => string.IsNullOrWhiteSpace(_statusFilter) || v.Statusz.ToString() == _statusFilter)
+            .Where(v => string.IsNullOrWhiteSpace(_searchTerm) ||
+                        v.BetegTajSzam.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                        GetBetegNev(v.BetegTajSzam).Contains(_searchTerm, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            _betegek = await Api.GetBetegekAsync();
+            _vizsgalatok = await Api.GetVizsgalatokAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Nem sikerült betölteni az adatokat: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task CreateVizsgalatAsync()
+    {
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.CreateVizsgalatAsync(_createModel);
+            _successMessage = "Az új vizsgálat sikeresen rögzítve.";
+            _createModel = new();
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void StartEdit(VizsgalatDto v)
+    {
+        _errorMessage = null;
+        _successMessage = null;
+        _editingVizsgalat = v;
+        _editModel = new UpdateVizsgalatRequestDto
+        {
+            Kategoria = v.Kategoria,
+            Sulyossag = v.Sulyossag,
+            Statusz = v.Statusz,
+            Zarojelentes = v.Zarojelentes,
+            FelirtGyogyszerek = v.FelirtGyogyszerek
+        };
+    }
+
+    private void CancelEdit()
+    {
+        _editingVizsgalat = null;
+        _editModel = new();
+    }
+
+    private async Task UpdateVizsgalatAsync()
+    {
+        if (_editingVizsgalat is null) return;
+
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.UpdateVizsgalatAsync(_editingVizsgalat.Id, _editModel);
+            _successMessage = "A vizsgálat adatai és státusza frissítve.";
+            _editingVizsgalat = null;
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteVizsgalatAsync(VizsgalatDto v)
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm",
+            $"Biztosan törlöd {GetBetegNev(v.BetegTajSzam)} vizsgálatát?");
+        if (!confirmed) return;
+
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.DeleteVizsgalatAsync(v.Id);
+            if (_editingVizsgalat?.Id == v.Id) CancelEdit();
+            _successMessage = "A vizsgálat törölve.";
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private string GetBetegNev(string tajSzam) =>
+        _betegek?.FirstOrDefault(b => b.TajSzam == tajSzam)?.Nev ?? "Ismeretlen beteg";
+
+    private static string FormatKategoria(VizsgalatKategoria k) => k switch
+    {
+        VizsgalatKategoria.Altalanos => "Általános vizsgálat",
+        VizsgalatKategoria.Kontroll => "Kontrollvizsgálat",
+        VizsgalatKategoria.Reszletes => "Részletes kivizsgálás",
+        _ => k.ToString()
+    };
+
+    private static string FormatSulyossag(Sulyossag s) => s switch
+    {
+        Sulyossag.Enyhe => "Enyhe",
+        Sulyossag.Kozepes => "Közepes",
+        Sulyossag.Surgos => "Sürgős",
+        _ => s.ToString()
+    };
+
+    private static string FormatStatusz(VizsgalatStatusz st) => st switch
+    {
+        VizsgalatStatusz.Felvett => "Felvett",
+        VizsgalatStatusz.VizsgalatAlatt => "Vizsgálat alatt",
+        VizsgalatStatusz.Kivizsgalt => "Kivizsgált",
+        _ => st.ToString()
+    };
+
+    private static string GetSulyossagBadge(Sulyossag s) => s switch
+    {
+        Sulyossag.Enyhe => "bg-info text-dark",
+        Sulyossag.Kozepes => "bg-warning text-dark",
+        Sulyossag.Surgos => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private static string GetStatuszBadge(VizsgalatStatusz st) => st switch
+    {
+        VizsgalatStatusz.Felvett => "bg-secondary",
+        VizsgalatStatusz.VizsgalatAlatt => "bg-primary",
+        VizsgalatStatusz.Kivizsgalt => "bg-success",
+        _ => "bg-secondary"
+    };
+}
