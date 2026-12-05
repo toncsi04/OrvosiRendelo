@@ -1,0 +1,318 @@
+﻿@page "/betegek"
+@inject OrvosApiClient Api
+@inject IJSRuntime JS
+
+<PageTitle>Betegek kezelése</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1>Betegek nyilvántartása</h1>
+    <button class="btn btn-outline-secondary btn-sm" @onclick="LoadBetegekAsync" disabled="@_isBusy">
+        Lista frissítése
+    </button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_successMessage))
+{
+    <div class="alert alert-success" role="status">@_successMessage</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_errorMessage))
+{
+    <div class="alert alert-danger" role="alert">@_errorMessage</div>
+}
+
+<div class="row g-4">
+    <!-- BAL OLDAL: Új beteg felvétele VAGY meglévő szerkesztése -->
+    <div class="col-lg-5">
+        <div class="card shadow-sm">
+            <div class="card-header fw-bold">
+                @(_editingTaj is null ? "Új beteg felvétele" : $"Beteg szerkesztése ({_editingTaj})")
+            </div>
+            <div class="card-body">
+                @if (_editingTaj is null)
+                {
+                    <!-- ÚJ BETEG ŰRLAP -->
+                    <EditForm Model="_createModel" OnValidSubmit="CreateBetegAsync">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label">TAJ-szám (XXX-XXX-XXX) *</label>
+                            <InputText class="form-control" placeholder="123-456-789" @bind-Value="_createModel.TajSzam" />
+                            <ValidationMessage For="@(() => _createModel.TajSzam)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Teljes név *</label>
+                            <InputText class="form-control" @bind-Value="_createModel.Nev" />
+                            <ValidationMessage For="@(() => _createModel.Nev)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Telefonszám *</label>
+                            <InputText class="form-control" placeholder="+36 30 123 4567" @bind-Value="_createModel.Telefonszam" />
+                            <ValidationMessage For="@(() => _createModel.Telefonszam)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Születési dátum *</label>
+                            <InputDate class="form-control" @bind-Value="_createModel.SzuletesiDatum" />
+                            <ValidationMessage For="@(() => _createModel.SzuletesiDatum)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Lakcím *</label>
+                            <InputText class="form-control" @bind-Value="_createModel.Lakcim" />
+                            <ValidationMessage For="@(() => _createModel.Lakcim)" class="text-danger small" />
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-100" disabled="@_isBusy">
+                            Beteg mentése
+                        </button>
+                    </EditForm>
+                }
+                else
+                {
+                    <!-- SZERKESZTŐ ŰRLAP (TAJ-szám nem módosítható, mert az a kulcs) -->
+                    <EditForm Model="_editModel" OnValidSubmit="UpdateBetegAsync">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label">Teljes név *</label>
+                            <InputText class="form-control" @bind-Value="_editModel.Nev" />
+                            <ValidationMessage For="@(() => _editModel.Nev)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Telefonszám *</label>
+                            <InputText class="form-control" @bind-Value="_editModel.Telefonszam" />
+                            <ValidationMessage For="@(() => _editModel.Telefonszam)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Születési dátum *</label>
+                            <InputDate class="form-control" @bind-Value="_editModel.SzuletesiDatum" />
+                            <ValidationMessage For="@(() => _editModel.SzuletesiDatum)" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Lakcím *</label>
+                            <InputText class="form-control" @bind-Value="_editModel.Lakcim" />
+                            <ValidationMessage For="@(() => _editModel.Lakcim)" class="text-danger small" />
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-success flex-grow-1" disabled="@_isBusy">
+                                Módosítások mentése
+                            </button>
+                            <button type="button" class="btn btn-secondary" @onclick="CancelEdit" disabled="@_isBusy">
+                                Mégse
+                            </button>
+                        </div>
+                    </EditForm>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- JOBB OLDAL: Betegek listája és keresés -->
+    <div class="col-lg-7">
+        <div class="card shadow-sm">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span class="fw-bold">Regisztrált betegek (@FilteredBetegek.Count() db)</span>
+                <input type="search"
+                       class="form-control form-control-sm w-50"
+                       placeholder="Keresés név vagy TAJ alapján..."
+                       @bind="_searchTerm"
+                       @bind:event="oninput" />
+            </div>
+            <div class="card-body p-0">
+                @if (_betegek is null)
+                {
+                    <p class="p-3 text-muted mb-0">Betegek betöltése...</p>
+                }
+                else if (!FilteredBetegek.Any())
+                {
+                    <p class="p-3 text-muted mb-0">Nincs megjeleníthető beteg.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>TAJ-szám</th>
+                                    <th>Név</th>
+                                    <th>Szül. dátum</th>
+                                    <th>Elérhetőség / Cím</th>
+                                    <th class="text-end">Műveletek</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var b in FilteredBetegek)
+                                {
+                                    <tr @key="b.TajSzam">
+                                        <td class="fw-semibold text-nowrap">@b.TajSzam</td>
+                                        <td>@b.Nev</td>
+                                        <td class="text-nowrap">@b.SzuletesiDatum.ToString("yyyy.MM.dd.")</td>
+                                        <td>
+                                            <div>@b.Telefonszam</div>
+                                            <small class="text-muted">@b.Lakcim</small>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <button class="btn btn-outline-primary btn-sm me-1"
+                                                    @onclick="() => StartEdit(b)"
+                                                    disabled="@_isBusy">
+                                                Szerkesztés
+                                            </button>
+                                            <button class="btn btn-outline-danger btn-sm"
+                                                    @onclick="() => DeleteBetegAsync(b)"
+                                                    disabled="@_isBusy">
+                                                Törlés
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<BetegDto>? _betegek;
+    private CreateBetegRequestDto _createModel = new();
+    private UpdateBetegRequestDto _editModel = new();
+    private string? _editingTaj;
+    private string _searchTerm = string.Empty;
+
+    private bool _isBusy;
+    private string? _errorMessage;
+    private string? _successMessage;
+
+    private IEnumerable<BetegDto> FilteredBetegek =>
+        _betegek is null
+            ? []
+            : string.IsNullOrWhiteSpace(_searchTerm)
+                ? _betegek
+                : _betegek.Where(b =>
+                    b.Nev.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                    b.TajSzam.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadBetegekAsync();
+    }
+
+    private async Task LoadBetegekAsync()
+    {
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            _betegek = await Api.GetBetegekAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Nem sikerült betölteni a betegeket: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task CreateBetegAsync()
+    {
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.CreateBetegAsync(_createModel);
+            _successMessage = $"A beteg ({_createModel.Nev} – {_createModel.TajSzam}) sikeresen rögzítve.";
+            _createModel = new();
+            await LoadBetegekAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void StartEdit(BetegDto beteg)
+    {
+        _errorMessage = null;
+        _successMessage = null;
+        _editingTaj = beteg.TajSzam;
+        _editModel = new UpdateBetegRequestDto
+        {
+            Nev = beteg.Nev,
+            Telefonszam = beteg.Telefonszam,
+            SzuletesiDatum = beteg.SzuletesiDatum,
+            Lakcim = beteg.Lakcim
+        };
+    }
+
+    private void CancelEdit()
+    {
+        _editingTaj = null;
+        _editModel = new();
+    }
+
+    private async Task UpdateBetegAsync()
+    {
+        if (_editingTaj is null) return;
+
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.UpdateBetegAsync(_editingTaj, _editModel);
+            _successMessage = $"A(z) {_editingTaj} TAJ-számú beteg adatai frissítve.";
+            _editingTaj = null;
+            await LoadBetegekAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteBetegAsync(BetegDto beteg)
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm",
+            $"Biztosan törlöd {beteg.Nev} ({beteg.TajSzam}) adatait és összes vizsgálatát?");
+        if (!confirmed) return;
+
+        _isBusy = true;
+        _errorMessage = null;
+        _successMessage = null;
+        try
+        {
+            await Api.DeleteBetegAsync(beteg.TajSzam);
+            if (_editingTaj == beteg.TajSzam) CancelEdit();
+            _successMessage = $"{beteg.Nev} törölve a rendszerből.";
+            await LoadBetegekAsync();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}
